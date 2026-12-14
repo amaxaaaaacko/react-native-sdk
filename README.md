@@ -17,7 +17,7 @@ hand the result to `link`.
 Not published to npm. Install from GitHub, pinned to a tag:
 
 ```bash
-npm install github:mkryshtapovich/react-miamore#v0.2.0
+npm install github:amaxaaaaacko/react-native-sdk#v0.3.0
 ```
 
 ---
@@ -161,6 +161,55 @@ This uses React Native's `AppState`. On the web, use the same pattern with `docu
 
 Each client sends at most one event per 30 minutes (kept in memory); a failed send is retried on the
 next call.
+
+---
+
+## Push notifications
+
+MiaMore campaigns can send pushes to your users. Getting the token, the permission prompt and
+showing notifications are the app's job (e.g. `expo-notifications` or `@react-native-firebase/messaging`);
+the SDK tells the backend where to send pushes and which ones were opened. The APNs key (iOS) and the
+Firebase key (Android) of the app are set in the MiaMore admin.
+
+### Send the token
+
+At launch and whenever the token changes:
+
+```ts
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+
+const { data: token } = await Notifications.getDevicePushTokenAsync();
+const { granted } = await Notifications.getPermissionsAsync();
+
+await client.setPushToken({
+  token,
+  platform: Platform.OS === 'ios' ? 'ios' : 'android',
+  // iOS: sandbox for development builds, production for TestFlight / App Store.
+  environment: __DEV__ ? 'sandbox' : 'production',
+  enabled: granted,
+});
+```
+
+- iOS needs the **raw APNs token** (what `getDevicePushTokenAsync()` or
+  `messaging().getAPNSToken()` return), not an FCM or Expo push token.
+- Android needs the **FCM token** (`getDevicePushTokenAsync()` or `messaging().getToken()`).
+- `environment` only matters on iOS. A dev client built with a development profile gets sandbox
+  tokens even in a release JS bundle, so set it from your build profile if `__DEV__` does not match.
+- `enabled: false` tells the backend not to send pushes to this device.
+
+### Report opened pushes
+
+Pass the push's data when the user taps it:
+
+```ts
+Notifications.addNotificationResponseReceivedListener((response) => {
+  client.trackPushOpened(response.notification.request.content.data).catch(() => {});
+});
+```
+
+Pushes from other senders are ignored (the call resolves to `false`). MiaMore pushes may also carry a
+`deeplink` string in the data. The id key is exported as `PUSH_MESSAGE_ID_KEY`.
 
 ---
 

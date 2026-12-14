@@ -39,6 +39,31 @@ export interface UpdateAttributionOptions {
   payload?: Record<string, unknown>;
 }
 
+/** Key of the MiaMore message id in a push's data payload. */
+export const PUSH_MESSAGE_ID_KEY = 'tomasso_message_id';
+
+/** A device push token for MiaMore campaigns. */
+export interface SetPushTokenParams {
+  /**
+   * iOS: the raw APNs device token as hex (not an FCM token). Android: the FCM registration token.
+   */
+  token: string;
+  platform: 'ios' | 'android';
+  /**
+   * iOS only: which APNs gateway issued the token. `sandbox` for development-signed builds (Xcode,
+   * dev clients), `production` for TestFlight / App Store. Default `production`.
+   */
+  environment?: 'production' | 'sandbox';
+  /** `false` when the user turned notifications off: the device then gets no pushes. Default `true`. */
+  enabled?: boolean;
+  /** App version, e.g. `1.4.0`. */
+  appVersion?: string;
+  /** BCP 47 locale, e.g. `en-US`. */
+  locale?: string;
+  /** Stable per-install id, if the app has one. */
+  deviceId?: string;
+}
+
 const parseNotLinked = (body: string) => {
   try {
     return JSON.parse(body)?.error === 'not_linked';
@@ -145,6 +170,44 @@ export const createMiaMoreClient = (options: MiaMoreConfig) => {
     }
   };
 
+  const setPushToken = async ({
+    token,
+    platform,
+    environment,
+    enabled,
+    appVersion,
+    locale,
+    deviceId,
+  }: SetPushTokenParams) => {
+    const result = await post(config, '/v1/sdk/pushToken', {
+      ...app,
+      token,
+      platform,
+      provider: platform === 'ios' ? 'apns' : 'fcm',
+      environment: platform === 'ios' ? (environment ?? 'production') : 'production',
+      enabled: enabled ?? true,
+      ...(appVersion && { appVersion }),
+      ...(locale && { locale }),
+      ...(deviceId && { deviceId }),
+    });
+
+    throwIfError(result);
+  };
+
+  const trackPushOpened = async (push: Record<string, unknown> | string | null | undefined) => {
+    const messageId = typeof push === 'string' ? push : push?.[PUSH_MESSAGE_ID_KEY];
+
+    if (typeof messageId !== 'string' || !messageId) {
+      return false;
+    }
+
+    throwIfError(
+      await post(config, '/v1/sdk/pushOpened', { bundleId: config.bundleId, messageId }),
+    );
+
+    return true;
+  };
+
   return {
     /** The config the client was created with: `baseUrl` without a trailing slash, `environment` filled in. */
     config,
@@ -178,5 +241,18 @@ export const createMiaMoreClient = (options: MiaMoreConfig) => {
      * @throws MiaMoreError on a non-2xx response.
      */
     trackAppOpen,
+    /**
+     * Registers the device's push token so MiaMore campaigns can send it pushes. Call it at launch
+     * and whenever the token changes; the backend keeps the latest one per device.
+     * @throws MiaMoreError on a non-2xx response.
+     */
+    setPushToken,
+    /**
+     * Records that the user opened a MiaMore push, for the campaign's "opened" stats. Pass the
+     * push's data object (or its `tomasso_message_id`). Pushes from other senders are ignored.
+     * @returns `true` when the push was a MiaMore one and the open was recorded.
+     * @throws MiaMoreError on a non-2xx response.
+     */
+    trackPushOpened,
   };
 };
