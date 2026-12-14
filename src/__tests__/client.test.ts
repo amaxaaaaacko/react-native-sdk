@@ -281,3 +281,99 @@ describe('trackAppOpen', () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe('setPushToken', () => {
+  it('sends an iOS APNs token with its environment', async () => {
+    const calls = stubFetch({ '/v1/sdk/pushToken': [200, { ok: true }] });
+    const client = createMiaMoreClient(CONFIG);
+
+    await client.setPushToken({
+      token: '00ab10ff',
+      platform: 'ios',
+      environment: 'sandbox',
+      appVersion: '1.4.0',
+      locale: 'en-US',
+    });
+
+    expect(calls[0].init.method).toBe('POST');
+    expect(headersOf(calls[0]).Authorization).toBe('Bearer sdk_key');
+    expect(bodyOf(calls[0])).toEqual({
+      bundleId: 'com.example.app',
+      customerUserId: 'device-1',
+      token: '00ab10ff',
+      platform: 'ios',
+      provider: 'apns',
+      environment: 'sandbox',
+      enabled: true,
+      appVersion: '1.4.0',
+      locale: 'en-US',
+    });
+  });
+
+  it('sends an Android FCM token, disabled, as production', async () => {
+    const calls = stubFetch({ '/v1/sdk/pushToken': [200, { ok: true }] });
+    const client = createMiaMoreClient(CONFIG);
+
+    await client.setPushToken({
+      token: 'fcm-1',
+      platform: 'android',
+      environment: 'sandbox',
+      enabled: false,
+    });
+
+    expect(bodyOf(calls[0])).toEqual({
+      bundleId: 'com.example.app',
+      customerUserId: 'device-1',
+      token: 'fcm-1',
+      platform: 'android',
+      provider: 'fcm',
+      environment: 'production',
+      enabled: false,
+    });
+  });
+
+  it('throws on a backend error', async () => {
+    stubFetch({ '/v1/sdk/pushToken': [400, { error: 'invalid_body' }] });
+    const client = createMiaMoreClient(CONFIG);
+
+    await expect(client.setPushToken({ token: 'x', platform: 'ios' })).rejects.toMatchObject({
+      type: 'http_error',
+      status: 400,
+    });
+  });
+});
+
+describe('trackPushOpened', () => {
+  const messageId = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f';
+
+  it('sends the message id from the push data', async () => {
+    const calls = stubFetch({ '/v1/sdk/pushOpened': [200, { ok: true }] });
+    const client = createMiaMoreClient(CONFIG);
+
+    await expect(
+      client.trackPushOpened({ tomasso_message_id: messageId, deeplink: 'app://x' }),
+    ).resolves.toBe(true);
+    await expect(client.trackPushOpened(messageId)).resolves.toBe(true);
+
+    expect(bodyOf(calls[0])).toEqual({ bundleId: 'com.example.app', messageId });
+    expect(bodyOf(calls[1])).toEqual({ bundleId: 'com.example.app', messageId });
+  });
+
+  it('ignores pushes from other senders', async () => {
+    const calls = stubFetch({});
+    const client = createMiaMoreClient(CONFIG);
+
+    await expect(client.trackPushOpened({ title: 'Other SDK' })).resolves.toBe(false);
+    await expect(client.trackPushOpened(undefined)).resolves.toBe(false);
+    await expect(client.trackPushOpened('')).resolves.toBe(false);
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('throws when the backend does not know the message', async () => {
+    stubFetch({ '/v1/sdk/pushOpened': [404, { error: 'unknown_message' }] });
+    const client = createMiaMoreClient(CONFIG);
+
+    await expect(client.trackPushOpened(messageId)).rejects.toMatchObject({ status: 404 });
+  });
+});

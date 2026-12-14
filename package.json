@@ -1,6 +1,6 @@
 {
   "name": "react-miamore",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MiaMore React SDK: paywalls, subscription status, purchase linking and attribution over the MiaMore backend.",
   "main": "lib/commonjs/index.js",
   "module": "lib/module/index.js",
