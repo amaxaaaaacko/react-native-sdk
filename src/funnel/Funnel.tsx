@@ -99,6 +99,12 @@ export const Funnel = (props: FunnelProps) => {
     setState('unavailable');
     latest.current.props.onUnavailable?.(reason);
   };
+  const crashed = () => {
+    // Whoever has just paid must not see a paywall again.
+    if (purchased.current)
+      latest.current.props.onClose({ purchased: true, reason: 'purchased', answers: {} });
+    else unavailable('crashed');
+  };
   const giveUp = useRef(unavailable);
   giveUp.current = unavailable;
 
@@ -215,8 +221,8 @@ export const Funnel = (props: FunnelProps) => {
           onHttpError={({ nativeEvent }) => {
             if (nativeEvent.url.startsWith(page)) unavailable(`http_${nativeEvent.statusCode}`);
           }}
-          onContentProcessDidTerminate={() => unavailable('crashed')}
-          onRenderProcessGone={() => unavailable('crashed')}
+          onContentProcessDidTerminate={crashed}
+          onRenderProcessGone={crashed}
           onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
             if (isTopFrame === false || url.startsWith(page)) return true;
             if (EXTERNAL.test(url)) Linking.openURL(url).catch(() => {});

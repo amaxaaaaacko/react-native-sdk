@@ -133,6 +133,16 @@ describe('Funnel', () => {
     expect(onClose).toHaveBeenCalledWith({ purchased: true, reason: 'dismissed', answers: {} });
   });
 
+  it('a crash after a purchase does not bring the paywall back', async () => {
+    const { onClose, onUnavailable } = open();
+
+    await say('purchase', { planId: 'weekly', productId: 'app.weekly', kind: 'subscription' });
+    await act(async () => web.onRenderProcessGone());
+    expect(onClose).toHaveBeenCalledWith({ purchased: true, reason: 'purchased', answers: {} });
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(screen.queryByText('own paywall')).toBeNull();
+  });
+
   it('listens to nobody but its own page', async () => {
     const { store } = open();
 
@@ -161,6 +171,7 @@ describe('Funnel', () => {
   it.each([
     ['timeout', async () => void (await act(async () => jest.advanceTimersByTime(8000)))],
     ['network', async () => void (await act(async () => web.onError()))],
+    ['crashed', async () => void (await act(async () => web.onContentProcessDidTerminate()))],
     [
       'http_404',
       async () =>
