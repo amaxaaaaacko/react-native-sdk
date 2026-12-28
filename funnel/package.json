@@ -1,0 +1,5 @@
+{
+  "main": "../lib/commonjs/funnel/index.js",
+  "module": "../lib/module/funnel/index.js",
+  "types": "../lib/typescript/funnel/index.d.ts"
+}

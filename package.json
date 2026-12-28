@@ -1,6 +1,6 @@
 {
   "name": "react-miamore",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "MiaMore React SDK: paywalls, subscription status, purchase linking and attribution over the MiaMore backend.",
   "main": "lib/commonjs/index.js",
   "module": "lib/module/index.js",
@@ -9,12 +9,13 @@
   "files": [
     "src",
     "lib",
+    "funnel",
     "!**/__tests__"
   ],
   "scripts": {
     "prepare": "npm run build",
     "build": "npm run build:cjs && npm run build:esm && npm run build:types",
-    "build:cjs": "tsc -p tsconfig.build.json --module commonjs --moduleResolution node10 --outDir lib/commonjs",
+    "build:cjs": "tsc -p tsconfig.build.json --module commonjs --moduleResolution node10 --noCheck --declaration false --outDir lib/commonjs",
     "build:esm": "tsc -p tsconfig.build.json --module es2020 --outDir lib/module",
     "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly --declaration --outDir lib/typescript",
     "typecheck": "tsc --noEmit",
@@ -31,9 +32,20 @@
   ],
   "license": "UNLICENSED",
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "react-native": "*",
+    "react-native-webview": ">=13"
+  },
+  "peerDependenciesMeta": {
+    "react-native": {
+      "optional": true
+    },
+    "react-native-webview": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.0",
     "@types/jest": "^29.5.14",
     "@types/react": "^19.0.0",
@@ -42,6 +54,8 @@
     "prettier": "3.9.10",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-native": "^0.88.1",
+    "react-native-webview": "^14.0.1",
     "ts-jest": "^29.2.5",
     "typescript": "^5.6.3"
   }
