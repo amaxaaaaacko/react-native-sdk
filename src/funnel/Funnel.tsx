@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, BackHandler, Linking, Platform, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { useMiaMore } from '../provider';
 import type { FunnelProduct, FunnelStore } from './store';
@@ -40,6 +49,11 @@ export interface FunnelProps {
   onEvent?(event: FunnelEvent): void;
   /** Asks for push permission. Without it, push screens of the funnel go on without asking. */
   requestPush?(): Promise<boolean>;
+  /**
+   * `useSafeAreaInsets()` of the app. Used on Android only, where most web views do not tell the page
+   * about the system bars. Leave out if the funnel is already inside a safe area.
+   */
+  insets?: { top: number; right: number; bottom: number; left: number };
   /** Preferred language, e.g. `de`. Default: the phone's. */
   locale?: string;
   /** Shown until the first screen is ready. */
@@ -56,6 +70,25 @@ interface Call {
 
 const TIMEOUT_MS = 8000;
 const EXTERNAL = /^(https?|mailto):/i;
+const ANDROID = Platform.OS === 'android';
+
+/** The keyboard covers the bottom system bar, so its inset is not needed on top of the keyboard. */
+const useAndroidKeyboard = () => {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!ANDROID) return undefined;
+
+    const listeners = [
+      Keyboard.addListener('keyboardDidShow', () => setOpen(true)),
+      Keyboard.addListener('keyboardDidHide', () => setOpen(false)),
+    ];
+
+    return () => listeners.forEach((l) => l.remove());
+  }, []);
+
+  return open;
+};
 
 /**
  * A funnel from the Grandioso Mafioso admin. Screens, texts, prices and tests change there without
@@ -66,10 +99,13 @@ export const Funnel = (props: FunnelProps) => {
   const base = props.url.replace(/\/+$/, '');
   const client = useMiaMore();
   const web = useRef<WebView<object>>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'unavailable' | 'closed'>('loading');
   const latest = useRef({ props, state });
   latest.current = { props, state };
   const purchased = useRef(false);
+  const selling = useRef(false);
+  const crashedWhileSelling = useRef(false);
+  const keyboardOpen = useAndroidKeyboard();
   const push = !!props.requestPush;
 
   const page = `${base}/a/${encodeURIComponent(code)}`;
@@ -88,22 +124,47 @@ export const Funnel = (props: FunnelProps) => {
       .filter(([, value]) => value)
       .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
       .join('&');
-    const platform = Platform.OS === 'android' ? 'android' : 'ios';
+    const platform = ANDROID ? 'android' : 'ios';
 
     return `${page}?platform=${platform}&v=${visitor.slice(0, 4)}#${about}`;
   }, [client, page, locale, push]);
 
+  const isPage = (address: string) => /^[^?#]*/.exec(address)![0] === page;
+  const isOver = () => latest.current.state === 'unavailable' || latest.current.state === 'closed';
+  const move = (to: typeof state) => {
+    latest.current.state = to;
+    setState(to);
+  };
   const unavailable = (reason: string) => {
-    if (latest.current.state === 'unavailable') return;
-    latest.current.state = 'unavailable';
-    setState('unavailable');
+    if (isOver()) return;
+    move('unavailable');
     latest.current.props.onUnavailable?.(reason);
   };
+  const close = (reason: CloseReason, answers: FunnelResult['answers']) => {
+    if (isOver()) return;
+    move('closed');
+    latest.current.props.onClose({ purchased: purchased.current, reason, answers });
+  };
   const crashed = () => {
+    // The system may take the page's memory while the store's sheet is open.
+    if (selling.current) crashedWhileSelling.current = true;
     // Whoever has just paid must not see a paywall again.
-    if (purchased.current)
-      latest.current.props.onClose({ purchased: true, reason: 'purchased', answers: {} });
+    else if (purchased.current) close('purchased', {});
     else unavailable('crashed');
+  };
+  const sell = async (item: FunnelProduct) => {
+    selling.current = true;
+
+    try {
+      const status = await latest.current.props.store!.purchase(item);
+
+      if (status === 'purchased') purchased.current = true;
+
+      return status;
+    } finally {
+      selling.current = false;
+      if (crashedWhileSelling.current) crashed();
+    }
   };
   const giveUp = useRef(unavailable);
   giveUp.current = unavailable;
@@ -134,13 +195,8 @@ export const Funnel = (props: FunnelProps) => {
     switch (method) {
       case 'products':
         return now.store!.products(params.items as FunnelProduct[]);
-      case 'purchase': {
-        const status = await now.store!.purchase(params as FunnelProduct);
-
-        if (status === 'purchased') purchased.current = true;
-
-        return { status };
-      }
+      case 'purchase':
+        return { status: await sell(params as FunnelProduct) };
       case 'restore': {
         const restored = await now.store!.restore();
 
@@ -156,10 +212,7 @@ export const Funnel = (props: FunnelProps) => {
 
         return null;
       case 'ready':
-        if (latest.current.state === 'loading') {
-          latest.current.state = 'ready';
-          setState('ready');
-        }
+        if (latest.current.state === 'loading') move('ready');
 
         return null;
       case 'failed':
@@ -167,11 +220,7 @@ export const Funnel = (props: FunnelProps) => {
 
         return null;
       case 'close':
-        now.onClose({
-          purchased: purchased.current,
-          reason: params.reason,
-          answers: params.answers ?? {},
-        });
+        close(params.reason ?? 'dismissed', params.answers ?? {});
 
         return null;
       case 'event':
@@ -186,7 +235,7 @@ export const Funnel = (props: FunnelProps) => {
 
   const onMessage = async ({ nativeEvent }: WebViewMessageEvent) => {
     // Only our own page may ask to buy something.
-    if (!nativeEvent.url.startsWith(`${page}?`)) return;
+    if (!isPage(nativeEvent.url)) return;
 
     let call: Call;
 
@@ -208,8 +257,15 @@ export const Funnel = (props: FunnelProps) => {
 
   if (state === 'unavailable') return <>{fallback}</>;
 
-  return (
-    <View style={styles.fill}>
+  const { top = 0, right = 0, bottom = 0, left = 0 } = (ANDROID && props.insets) || {};
+  const bars = {
+    paddingTop: top,
+    paddingRight: right,
+    paddingBottom: keyboardOpen ? 0 : bottom,
+    paddingLeft: left,
+  };
+  const content = (
+    <View style={[styles.fill, bars]}>
       {uri && store ? (
         <WebView<object>
           ref={web}
@@ -217,14 +273,17 @@ export const Funnel = (props: FunnelProps) => {
           style={styles.fill}
           originWhitelist={['*']}
           onMessage={onMessage}
-          onError={() => unavailable('network')}
+          onError={() => {
+            // A page that is already open works without the network.
+            if (latest.current.state === 'loading') unavailable('network');
+          }}
           onHttpError={({ nativeEvent }) => {
-            if (nativeEvent.url.startsWith(page)) unavailable(`http_${nativeEvent.statusCode}`);
+            if (isPage(nativeEvent.url)) unavailable(`http_${nativeEvent.statusCode}`);
           }}
           onContentProcessDidTerminate={crashed}
           onRenderProcessGone={crashed}
           onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
-            if (isTopFrame === false || url.startsWith(page)) return true;
+            if (isTopFrame === false || isPage(url)) return true;
             if (EXTERNAL.test(url)) Linking.openURL(url).catch(() => {});
 
             return false;
@@ -244,6 +303,15 @@ export const Funnel = (props: FunnelProps) => {
         <View style={styles.cover}>{props.loading ?? <ActivityIndicator />}</View>
       ) : null}
     </View>
+  );
+
+  // Android draws apps under the keyboard, and the page is not told about it.
+  return ANDROID ? (
+    <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+      {content}
+    </KeyboardAvoidingView>
+  ) : (
+    content
   );
 };
 

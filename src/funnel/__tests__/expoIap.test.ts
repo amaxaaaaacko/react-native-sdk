@@ -236,6 +236,48 @@ describe('expoIapStore', () => {
     expect(await setup().store.restore()).toBe(false);
   });
 
+  it('a cancelled restore is not an error, a failed one is', async () => {
+    const restore = (code: string) =>
+      setup({
+        restorePurchases: () => Promise.reject(Object.assign(new Error(code), { code })),
+      }).store.restore();
+
+    expect(await restore('user-cancelled')).toBe(false);
+    await expect(restore('service-error')).rejects.toThrow('service-error');
+  });
+
+  it('does not sell one-time products of Google Play', async () => {
+    const { store } = setup({ fetchProducts: async () => [google] });
+
+    expect(
+      await store.products([{ planId: 'book', productId: 'premium', kind: 'non_consumable' }]),
+    ).toEqual({});
+  });
+
+  it('tells the app about a new purchase, and its mistake does not break the sale', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { iap, link, updated } = setup();
+    const onPurchase = jest.fn(() => {
+      throw new Error('analytics');
+    });
+    const client = { config: { accountId: 'acc-1' }, link } as unknown as MiaMoreClient;
+    const store = expoIapStore(iap as unknown as ExpoIap, client, { onPurchase });
+    const result = store.purchase(weekly);
+
+    await tick();
+    updated(bought);
+    expect(await result).toBe('purchased');
+    expect(onPurchase).toHaveBeenCalledTimes(1);
+    expect(onPurchase).toHaveBeenCalledWith({
+      planId: 'weekly',
+      productId: 'app.weekly',
+      transactionId: '2',
+    });
+    expect(iap.finishTransaction).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('a user who already owns the plan gets it, not an error', async () => {
     const { store, failed } = setup({ getAvailablePurchases: async () => [bought] });
     const result = store.purchase(weekly);

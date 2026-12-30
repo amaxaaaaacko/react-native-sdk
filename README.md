@@ -141,12 +141,14 @@ import { useMiaMore } from 'react-miamore';
 import { expoIapStore, Funnel } from 'react-miamore/funnel';
 
 const client = useMiaMore();
+const insets = useSafeAreaInsets(); // react-native-safe-area-context
 const store = useMemo(() => client && expoIapStore(iap, client), [client]);
 
 <Funnel
   url="<address from the funnel's «Подключение» tab>"
   code="<funnel code>"
   store={store}
+  insets={insets}
   fallback={<YourPaywall />}
   onClose={({ purchased, reason, answers }) => close(purchased)}
 />;
@@ -160,11 +162,16 @@ const store = useMemo(() => client && expoIapStore(iap, client), [client]);
 - `expoIapStore` buys with the client's `accountId`, finishes the purchase and links it. It handles
   only purchases started in the funnel; keep the app's own `purchaseUpdatedListener` for the rest.
   With another store library, implement `FunnelStore` (three methods).
+- One-time products are sold on iOS only: the backend cannot check them on Google Play, so a funnel
+  with one shows `fallback` on Android.
+- `expoIapStore(iap, client, { onPurchase })` tells about every new purchase (`planId`, `productId`,
+  `transactionId`), e.g. for `logTransaction` of Firebase Analytics.
 - `onEvent` gets every step for the app's own analytics. The funnel already sends the Mixpanel
   events set in the admin, under the client's `customerUserId`.
 - `requestPush` asks for push permission when a funnel screen offers it.
 
-The component fills its parent and draws under the status bar.
+The component fills its parent and draws under the status bar. On Android pass `insets`, so that the
+page is not under the system bars; the keyboard is taken care of.
 
 ---
 

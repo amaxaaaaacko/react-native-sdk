@@ -13,6 +13,8 @@ jest.mock('react-native', () => ({
   ActivityIndicator: () => <i>loading</i>,
   StyleSheet: { create: (s: unknown) => s },
   Platform: { OS: 'ios' },
+  Keyboard: { addListener: () => ({ remove: () => {} }) },
+  KeyboardAvoidingView: ({ children }: any) => <div>{children}</div>,
   Linking: { openURL: (url: string) => (mockOpenUrl as any)(url) },
   BackHandler: {
     addEventListener: (_: string, run: () => boolean) => {
@@ -143,11 +145,73 @@ describe('Funnel', () => {
     expect(screen.queryByText('own paywall')).toBeNull();
   });
 
+  it('waits for the store when the page crashes under its sheet', async () => {
+    const crashDuringPurchase = async (status: 'purchased' | 'cancelled') => {
+      let finish: (s: typeof status) => void = () => {};
+      const store: FunnelStore = {
+        products: async () => ({}),
+        purchase: () => new Promise((resolve) => (finish = resolve)),
+        restore: async () => false,
+      };
+      const props = open({ store });
+
+      await say('ready');
+      await act(async () => {
+        web.onMessage({
+          nativeEvent: {
+            url: `${PAGE}?platform=ios`,
+            data: JSON.stringify({ id: 'g2', method: 'purchase', params: {} }),
+          },
+        });
+      });
+      await act(async () => web.onContentProcessDidTerminate());
+      expect(props.onUnavailable).not.toHaveBeenCalled();
+      await act(async () => finish(status));
+
+      return props;
+    };
+
+    const paid = await crashDuringPurchase('purchased');
+
+    expect(paid.onClose).toHaveBeenCalledWith({
+      purchased: true,
+      reason: 'purchased',
+      answers: {},
+    });
+    expect(paid.onUnavailable).not.toHaveBeenCalled();
+
+    const cancelled = await crashDuringPurchase('cancelled');
+
+    expect(cancelled.onClose).not.toHaveBeenCalled();
+    expect(cancelled.onUnavailable).toHaveBeenCalledWith('crashed');
+  });
+
+  it('ends once, and nothing comes after the end', async () => {
+    const { onClose, onUnavailable } = open();
+
+    await say('close', { reason: 'completed', answers: {} });
+    await say('close', { reason: 'dismissed', answers: {} });
+    await act(async () => web.onContentProcessDidTerminate());
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
+  it('a network error does not close a funnel that is already open', async () => {
+    const { onUnavailable } = open();
+
+    await say('ready');
+    await act(async () => web.onError());
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(screen.queryByText('web')).not.toBeNull();
+  });
+
   it('listens to nobody but its own page', async () => {
     const { store } = open();
 
     expect(await say('purchase', {}, 'https://evil.test/a/main?x')).toBeUndefined();
     expect(await say('purchase', {}, 'https://edge.test/f/main')).toBeUndefined();
+    expect(await say('purchase', {}, 'https://edge.test/a/main2?x')).toBeUndefined();
     expect(store!.purchase).not.toHaveBeenCalled();
   });
 

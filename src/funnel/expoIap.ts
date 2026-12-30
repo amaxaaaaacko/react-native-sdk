@@ -140,11 +140,8 @@ const offerOf = (product: Product, basePlanId?: string) => {
 };
 
 const fromGoogle = (product: Product, item: FunnelProduct): StoreItem | null => {
-  if (item.kind !== 'subscription') {
-    return product.price == null
-      ? null
-      : { displayPrice: product.displayPrice, price: product.price, currency: product.currency };
-  }
+  // The backend cannot check one-time purchases of Google Play: paid for, they would give nothing.
+  if (item.kind !== 'subscription') return null;
 
   const offer = offerOf(product, item.basePlanId);
   const phases = offer ? phasesOf(offer) : [];
@@ -179,6 +176,22 @@ const fromGoogle = (product: Product, item: FunnelProduct): StoreItem | null => 
 
 const isApple = (p: Purchase) => p.platform === 'ios' || p.store === 'apple';
 
+/** A new purchase made in the funnel. */
+export interface FunnelPurchase {
+  planId: string;
+  productId: string;
+  /** Transaction id of the App Store / order id of Google Play. */
+  transactionId: string | null;
+}
+
+export interface ExpoIapStoreOptions {
+  /**
+   * Bought just now, for the app's own analytics, e.g. `logTransaction` of Firebase. Not called for
+   * restored purchases. To unlock the app use `onClose` of the funnel.
+   */
+  onPurchase?(purchase: FunnelPurchase): void;
+}
+
 /**
  * Sells funnel plans with `expo-iap`: buys with the client's `accountId`, finishes the purchase and
  * links it in MiaMore. Keep one per client (`useMemo`).
@@ -186,7 +199,11 @@ const isApple = (p: Purchase) => p.platform === 'ios' || p.store === 'apple';
  * Only purchases started by the funnel are handled. The app's own `purchaseUpdatedListener` stays
  * responsible for the rest, such as a purchase a parent approves a day later.
  */
-export const expoIapStore = (iap: ExpoIap, client: MiaMoreClient): FunnelStore => {
+export const expoIapStore = (
+  iap: ExpoIap,
+  client: MiaMoreClient,
+  { onPurchase }: ExpoIapStoreOptions = {},
+): FunnelStore => {
   const { accountId } = client.config;
   const known = new Map<string, Product>();
   let connected: Promise<unknown> | null = null;
@@ -230,7 +247,15 @@ export const expoIapStore = (iap: ExpoIap, client: MiaMoreClient): FunnelStore =
 
   const restore = async () => {
     await connect();
-    await iap.restorePurchases();
+
+    try {
+      await iap.restorePurchases();
+    } catch (e) {
+      // The user closed the App Store sign-in.
+      if ((e as { code?: string })?.code === 'user-cancelled') return false;
+      throw e;
+    }
+
     const owned = ((await iap.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true })) ??
       []) as Purchase[];
     const paid = owned.filter((p) => p.purchaseState === 'purchased');
@@ -242,6 +267,16 @@ export const expoIapStore = (iap: ExpoIap, client: MiaMoreClient): FunnelStore =
 
   /** The user has paid: whatever fails from here on, the funnel must not offer to pay again. */
   const complete = async (purchase: Purchase, item: FunnelProduct) => {
+    try {
+      onPurchase?.({
+        planId: item.planId,
+        productId: item.productId,
+        transactionId: purchase.transactionId ?? null,
+      });
+    } catch (e) {
+      console.warn('MiaMore: onPurchase of the app failed', e);
+    }
+
     try {
       await iap.finishTransaction({ purchase, isConsumable: item.kind === 'consumable' });
     } catch (e) {
