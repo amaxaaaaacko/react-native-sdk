@@ -129,6 +129,13 @@ export const Funnel = (props: FunnelProps) => {
     return `${page}?platform=${platform}&v=${visitor.slice(0, 4)}#${about}`;
   }, [client, page, locale, push]);
 
+  // The service gives a funnel only to builds with an SDK key of the same application.
+  const apiKey = client?.config.apiKey;
+  const source = useMemo(
+    () => (uri ? { uri, headers: { Authorization: `Bearer ${apiKey}` } } : null),
+    [uri, apiKey],
+  );
+
   const isPage = (address: string) => /^[^?#]*/.exec(address)![0] === page;
   const isOver = () => latest.current.state === 'unavailable' || latest.current.state === 'closed';
   const move = (to: typeof state) => {
@@ -266,10 +273,10 @@ export const Funnel = (props: FunnelProps) => {
   };
   const content = (
     <View style={[styles.fill, bars]}>
-      {uri && store ? (
+      {source && store ? (
         <WebView<object>
           ref={web}
-          source={{ uri }}
+          source={source}
           style={styles.fill}
           originWhitelist={['*']}
           onMessage={onMessage}

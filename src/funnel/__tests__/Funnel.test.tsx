@@ -94,6 +94,10 @@ describe('Funnel', () => {
     open({ locale: 'de', requestPush: async () => true });
     const [address, about] = web.source.uri.split('#');
 
+    // The key opens the funnel. Not in the address: addresses are written to logs.
+    expect(web.source.headers).toEqual({ Authorization: 'Bearer k' });
+    expect(web.source.uri).not.toMatch(/key|Bearer/i);
+
     expect(address).toMatch(/^https:\/\/edge\.test\/a\/main\?platform=ios&v=[0-9a-f]{4}$/);
     expect(about).toMatch(/^visitor=[0-9a-f-]{36}&user=user%201&lang=de&push=1$/);
     expect(about.slice(8, 12)).toBe(address.slice(-4));
