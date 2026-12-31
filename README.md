@@ -169,6 +169,8 @@ const store = useMemo(() => client && expoIapStore(iap, client), [client]);
 - `onEvent` gets every step for the app's own analytics. The funnel already sends the Mixpanel
   events set in the admin, under the client's `customerUserId`.
 - `requestPush` asks for push permission when a funnel screen offers it.
+- The funnel opens only with the `apiKey` of the application it belongs to. Otherwise `fallback` is
+  shown and `onUnavailable` gets `http_401`.
 
 The component fills its parent and draws under the status bar. On Android pass `insets`, so that the
 page is not under the system bars; the keyboard is taken care of.
